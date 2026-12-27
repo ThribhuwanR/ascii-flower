@@ -438,18 +438,23 @@ class Petals:
 # ------------------------------------------------------------ small letters in the air
 
 class Motes:
-    """Tiny letters that peel off the leaves, then drift out to fill whatever the camera can see."""
-    N, SIZE = 1400, (.17, .34)               # how many at most, and how small (1 is a full letter)
-    CALM, WINDY = 20, 170                    # letters shed per second
+    """Tiny letters that peel off the leaves, then drift out to a place of their own. The view moves past them; they never move with it."""
+    N, SIZE = 2200, (.17, .34)               # how many at most, and how small (1 is a full letter)
+    CALM, WINDY = 45, 170                    # letters shed per second
+
+    FAR = 10.5                               # how far out the furthest one settles
 
     def __init__(self):
         n = self.N
         self.x, self.v = np.zeros((n, 3)), np.zeros((n, 3))
         self.age, self.life = np.full(n, 1e3), np.ones(n)
         self.size, self.spin, self.turn = rng.uniform(*self.SIZE, n), rng.normal(0, 1.1, n), rng.random((n, 2)) * 6.3
-        self.tint, self.owed, self.next = rng.random(n), 0.0, 0
-        self.seat = np.stack([rng.random(n) * 2 * np.pi, rng.random(n) ** .42, rng.random(n)], 1)      # each one's own place in the view: angle, distance, height
-        self.rank, self.view = rng.random(n), None
+        self.tint, self.owed = rng.random(n), 0.0
+        # its own place in the world: a direction, and a distance spread so that every zoom level has some
+        way = unit(rng.normal(size=(n, 3)) * [1, .62, 1])
+        self.seat = way * (.7 + (self.FAR - .7) * rng.random(n) ** 1.15)[:, None]
+        self.seat[:, 1] = np.where(self.seat[:, 1] < FLOOR + .1, 2 * (FLOOR + .1) - self.seat[:, 1], self.seat[:, 1])
+        self.rank, self.shown, self.scale = rng.random(n), np.ones(n), np.ones(n)
         flat = [(t, a) for p in PHRASES for t, a in p if t >= 0]
         self.tile = np.array([flat[i] for i in rng.integers(len(flat), size=n)], np.float32)
         # where they can come from: points on the leaves, with the side that faces up
@@ -463,24 +468,25 @@ class Motes:
     def step(self, dt, gust, clock, t, view):
         self.age += dt
         settled = smooth(1.0, 5.0, self.age)
-        wide, low, high = view
-        if self.view:                        # the view grew or shrank: the cloud goes with it, edge to edge
-            w0, l0, h0 = self.view
-            self.x[:, [0, 2]] *= (1 + (wide / w0 - 1) * settled)[:, None]
-            f = (self.x[:, 1] - l0) / (h0 - l0)
-            self.x[:, 1] += (low + f * (high - low) - self.x[:, 1]) * settled
-        self.view = view
         x, y, z = self.x.T
         d = np.hypot(x, z) + 1e-4
+        # what the view has left behind melts away; what it reaches again comes back, in the same place
+        reach, at, eye = view
+        far = np.sqrt(d * d + (y - at) ** 2)
+        goal = (1 - smooth(.95, 1.25, far / reach)) * smooth(.30, .55, np.linalg.norm(self.x - eye, axis=1) / np.linalg.norm(eye - [0, at, 0]))
+        inner = .05 + .17 * self.rank        # the ones close to the flower show only when you come close
+        goal *= 1 - (1 - smooth(inner * .7, inner * 1.3, far / reach)) * smooth(5, 9, self.age)
+        self.shown += (goal - self.shown) * (1 - np.exp(-dt * np.where(goal > self.shown, 1.6, 2.4)))
+        self.scale = np.clip(far / 2.1, .45, 3.6) ** .7
         # still air is never quite still
-        air = .075 * max(1, wide / 3) * np.stack([np.sin(1.7 * y + .31 * clock + self.tint * 9), .8 * np.sin(1.3 * x + .23 * clock + self.tint * 7) - .10, np.sin(1.5 * x - .27 * clock + self.tint * 5)], 1)
+        air = (.075 * np.maximum(1, far / 3))[:, None] * np.stack([np.sin(1.7 * y + .31 * clock + self.tint * 9), .8 * np.sin(1.3 * x + .23 * clock + self.tint * 7) - .10, np.sin(1.5 * x - .27 * clock + self.tint * 5)], 1)
         if gust > 0:
             light = (self.tint * 7.3) % 1            # some catch the wind, some barely
             up = (.25 + 1.9 * light ** 1.5) * np.exp(-d * d / 5) * (1 - smooth(-.9 + 2.2 * light, .3 + 1.8 * light, y))
             round_, out = 1.5 / (1 + d), .55 * (1 - smooth(1.4, 2.6, d))
             air += gust * np.stack([x / d * out - z / d * round_, up, z / d * out + x / d * round_], 1)
-        an = self.seat[:, 0] + clock * .018 * (1 + self.tint)
-        seat = np.stack([np.cos(an) * self.seat[:, 1] * wide, low + self.seat[:, 2] * (high - low), np.sin(an) * self.seat[:, 1] * wide], 1)
+        an = clock * .018 * (1 + self.tint); c, s_ = np.cos(an), np.sin(an)
+        seat = np.stack([self.seat[:, 0] * c - self.seat[:, 2] * s_, self.seat[:, 1], self.seat[:, 0] * s_ + self.seat[:, 2] * c], 1)
         air += (seat - self.x) * (.38 * settled * (1 - .85 * gust))[:, None]
         self.v += (air - self.v) * (1 - np.exp(-dt * (1.1 + 1.6 * gust)))
         self.x += self.v * dt
@@ -488,22 +494,21 @@ class Motes:
         self.turn += dt * np.stack([self.spin, self.spin * 1.7 + 1.2 * gust], 1) * (.35 + 1.6 * np.linalg.norm(self.v, axis=1))[:, None]
         if t > 4.8: self.owed += dt * lerp(self.CALM, self.WINDY, gust)
         k = int(self.owed); self.owed -= k
-        for _ in range(k):
-            i, self.next = self.next, (self.next + 1) % self.N
+        for i in np.flatnonzero(self.age >= self.life)[:k]:
             leaf = rng.choice(8, p=[.27, .27, .27, .038, .038, .038, .038, .038])
             q, up = self.spots[leaf]; j = rng.integers(300)
             h = smooth(FLOOR, .6, q[j, 1]) ** 2
             self.x[i] = q[j] + up[j] * .01 + [.028 * np.sin(clock * .7) * h, gust * .05 * h, .020 * np.sin(clock * .53 + 1) * h]
             self.v[i] = up[j] * rng.uniform(.03, .10)
-            self.age[i], self.life[i] = 0, rng.uniform(14, 30)
+            self.age[i], self.life[i] = 0, rng.uniform(22, 44); self.shown[i] = 1
 
     def data(self):
         a = self.age
         live = a < self.life
-        near = smooth(1.0, 3.6, self.view[0]) if self.view else 1          # fewer and finer close up, larger far out, so they look alike
-        size = self.size * np.clip(self.view[0] / 3.6 if self.view else 1, .35, 2.2) ** .7 * smooth(0, .12, .45 + .55 * near - self.rank) * smooth(0, .5, a) * (1 - smooth(self.life - 3, self.life, a))
+        size = self.size * self.scale * smooth(0, .5, a) * (1 - smooth(self.life - 3, self.life, a))
+        live &= self.shown > .02
         c = lerp(np.array([.42, .92, .66]), lerp(np.array([1., .50, .62]), np.array([1., .84, .82]), self.tint[:, None]), smooth(.6, 3.2, a)[:, None])
-        c = c * (.62 + .30 * np.sin(self.turn[:, 1:]) ** 2)
+        c = c * (.62 + .30 * np.sin(self.turn[:, 1:]) ** 2) * self.shown[:, None]
         return np.hstack([self.x, size[:, None], self.tile, self.turn, c, 0 * size[:, None]])[live].astype(np.float32)
 
 
@@ -527,9 +532,9 @@ void main(){
 # ------------------------------------------------------------ camera
 
 SHOTS = np.array([  # time, yaw, pitch, distance, look-at height
-    [0.0, -.70, .14, 4.6, -1.05], [2.8, -.42, .15, 5.4, -.62], [5.0, -.15, .15, 5.7, -.42], [7.4, .10, .14, 4.7, -.05],
-    [9.7, .45, .55, 3.1, .20], [11.3, .72, .55, 4.2, .05], [13.8, 1.00, .20, 6.3, -.60], [15.4, 1.14, .17, 6.6, -.75],
-    [17.4, 1.42, .11, 6.6, -.80], [20.6, 1.85, .13, 7.0, -.86]])
+    [0.0, -.70, .36, 4.6, -.95], [2.8, -.42, .36, 5.4, -.55], [5.0, -.15, .36, 5.7, -.36], [7.4, .10, .36, 4.7, -.02],
+    [9.7, .45, .60, 3.1, .20], [11.3, .72, .60, 4.2, .05], [13.8, 1.00, .42, 6.3, -.50], [15.4, 1.14, .38, 6.6, -.62],
+    [17.4, 1.42, .35, 6.6, -.66], [20.6, 1.85, .35, 7.0, -.70]])
 END = SHOTS[-1, 0]
 _M = np.gradient(SHOTS[:, 1:], SHOTS[:, 0], axis=0); _M[0] = _M[-1] = 0
 FOV = np.tan(np.radians(17.5))
@@ -681,11 +686,10 @@ class Flower:
         self.yaw += (self.want[0] - self.yaw) * k; self.pitch += (self.want[1] - self.pitch) * k; self.zoom += (self.want[2] - self.zoom) * k
 
     def seen(self):
-        """How far the picture reaches at the flower: sideways, lowest, highest."""
+        """How far the picture reaches around the flower, the height it looks at, and where from."""
         w, h = glfw.get_framebuffer_size(self.win)
-        eye, view, _ = self.camera(max(w, 2), max(h, 2))
-        tall = self.dist * FOV
-        return tall * max(w, 2) / max(h, 2) * 1.18, max(FLOOR + .03, self.at - tall * 1.1), max(FLOOR + .6, self.at + tall * 1.12)
+        eye, _, _ = self.camera(max(w, 2), max(h, 2))
+        return self.dist * FOV * max(max(w, 2) / max(h, 2), 1) * 1.18, self.at, eye
 
     def camera(self, w, h):
         yaw, pitch, dist, at = shot(self.cam)
