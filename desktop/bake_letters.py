@@ -1,10 +1,9 @@
-"""Only needed if you change WORDS in ../history/film/letters.py. Draws every letter into letters.npz.
+"""Only needed if you change WORDS in letters.py. Draws every letter into letters.npz.
 Needs: pip install pillow fonttools regex numpy   (on Linux or Mac, so that joined scripts are shaped properly)"""
 import json, sys
 from pathlib import Path
 import numpy as np
 here = Path(__file__).parent
-sys.path.insert(0, str(here.parent / "history" / "film"))
 import letters
 
 phrases, (big, _, _) = letters.build()
