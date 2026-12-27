@@ -176,7 +176,7 @@ float openness(){
 }
 mat3 turned(int who){ return mat3(body(1,who).xyz, body(2,who).xyz, body(3,who).xyz); }
 float mirrored(float high){            // how much of something this far above the floor shows in it
-  return mix(.42*pow(1.-clamp(high/1.6,0.,1.),1.2), mix(.46,.24,smoothstep(0.,2.4,high)), uFull); }
+  return mix(.42*pow(1.-clamp(high/1.6,0.,1.),1.2), mix(.38,.13,smoothstep(0.,2.0,high)), uFull); }
 vec3 sway(vec3 p){ float up = smoothstep(FLOOR, .6, p.y); up *= up;
   return p + vec3(.028*sin(uClock*.7), 0., .020*sin(uClock*.53+1.))*up + vec3(0., uGust*.05*up, 0.); }
 """ % (FLOOR, EM)
@@ -517,10 +517,11 @@ void main(){
 SHOTS = np.array([  # time, yaw, pitch, distance, look-at height
     [0.0, -.70, .14, 4.6, -1.05], [2.8, -.42, .15, 5.4, -.62], [5.0, -.15, .15, 5.7, -.42], [7.4, .10, .14, 4.7, -.05],
     [9.7, .45, .55, 3.1, .20], [11.3, .72, .55, 4.2, .05], [13.8, 1.00, .20, 6.3, -.60], [15.4, 1.14, .17, 6.6, -.75],
-    [17.4, 1.42, .11, 6.6, -.80], [20.6, 1.85, .13, 7.4, -1.12]])
+    [17.4, 1.42, .11, 6.6, -.80], [20.6, 1.85, .13, 7.0, -.86]])
 END = SHOTS[-1, 0]
 _M = np.gradient(SHOTS[:, 1:], SHOTS[:, 0], axis=0); _M[0] = _M[-1] = 0
 FOV = np.tan(np.radians(17.5))
+BLOOM = .22               # height of the middle of the flower head
 
 
 def shot(t):
@@ -669,8 +670,11 @@ class Flower:
     def camera(self, w, h):
         yaw, pitch, dist, at = shot(self.cam)
         yaw, pitch = yaw + self.spin + self.yaw, float(np.clip(pitch + self.pitch, -.10, 1.45))
-        dist = dist * self.zoom * max(1, .92 * h / w)
-        at = np.array([0, lerp(at, .15, np.clip((1 - self.zoom) * 1.6, 0, 1)), 0])
+        # zoom holds on to the bloom: in goes to its heart, out keeps the plant in the middle, never the reflection
+        rest = dist * max(1, .92 * h / w); dist = rest * self.zoom
+        if self.zoom < 1: at = lerp(at, BLOOM - (BLOOM - at) * self.zoom ** 2.2, smooth(8, 11, self.cam))
+        else: at = lerp(at, max(at, -.45), smooth(1, 1.45, self.zoom))
+        at = np.array([0, at, 0])
         eye = at + dist * np.array([np.sin(yaw) * np.cos(pitch), np.sin(pitch), np.cos(yaw) * np.cos(pitch)])
         eye[1] = max(eye[1], FLOOR + .15)
         n, f = .05, 40.
