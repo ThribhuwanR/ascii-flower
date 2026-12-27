@@ -1,0 +1,6 @@
+numpy
+numba
+opencv-python
+pillow
+fonttools
+regex
