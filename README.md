@@ -1,13 +1,6 @@
 # ascii-flower
 
-Two different flowers, both made entirely of the words "I love you" in 27 languages.
-
-| | The rose | The letter bloom |
-|---|---|---|
-| **Looks like** | A full, soft rose woven from tiny text | An open bloom made of loose letters, with nothing solid underneath |
-| **Runs in** | The browser: [open it](https://thribhuwanr.github.io/ascii-flower/) | Python, on your PC: [`desktop/`](desktop) |
-
-# The rose
+A soft, full 3D rose woven entirely from the words "I love you" in 27 languages. Every petal, leaf and stem is running text.
 
 https://github.com/user-attachments/assets/00abea14-e351-431a-a203-2634798f06dc
 
@@ -23,7 +16,7 @@ https://github.com/user-attachments/assets/00abea14-e351-431a-a203-2634798f06dc
 
 Pull off every petal and the fallen ones dissolve back into words, climb the stem and grow a new bud.
 
-### How it works
+## How it works
 
 One HTML file, raw WebGL2, no libraries and no build step.
 
@@ -32,13 +25,13 @@ One HTML file, raw WebGL2, no libraries and no build step.
 - **Loose petals are real bodies.** Each is a thin plate with drag across its face, so it glides when flat and slips when edge-on. They collide with the floor and stay there.
 - **Lighting.** Shadow map, light passing through petals, mirrored floor, depth of field and glow. Resolution drops by itself on slow machines.
 
-### Change it
+## Change it
 
 The settings are at the top of the script in `index.html`. `WORDS` is what the flower is made of, so put a name in there. `PETALS`, `TEXT_SIZE` and the timings are next to it.
 
 To run it, open `index.html` in a browser.
 
-### How the rose evolved
+## How it evolved
 
 Each step started with something that looked wrong. The old versions still run, so you can open them and compare.
 
@@ -67,59 +60,11 @@ Blowing used to push from the side only, and the particles came from nowhere. No
 
 ![Web version 5](history/images/web5.jpg)
 
-# The letter bloom
+## See also
 
-https://github.com/user-attachments/assets/e0cd6748-24ae-47f9-a537-f3aa37a9efc4
-
-A second flower with a harder rule: only letters, no surfaces, no soft shading to hide behind.
-
-On Windows, download the repository and double-click `desktop/Flower.bat`. It needs Python 3; the first run installs three small packages. Anywhere else:
-
-```
-pip install -r desktop/requirements.txt
-python desktop/flower.py
-```
-
-Drag a petal to pull it off, drag empty space to turn, scroll to zoom, click the floor for a ripple. `Space` is wind, `M` changes the reflection, `R` starts again, `F` is full screen.
-
-### How the letter bloom evolved
-
-**1. Letters and nothing else.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/d4f6807)
-No solid surfaces: the petals hide what is behind them and draw nothing themselves. In the wind, though, letters appeared out of thin air.
-
-![Desktop version 1](history/images/desktop1.jpg)
-
-**2. Letters come from the leaves.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/77ff324)
-They peel off the leaves, turn from green to pink, and a few tiny ones stay in the air after the wind drops.
-
-![Desktop version 2](history/images/desktop2.jpg)
-
-**3. A whole reflection.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/a0be326)
-The mirror image was cut short, and zooming drifted towards it. Now it's complete but dimmer, and zoom holds on to the bloom. Zoomed out, the letters still huddled in the middle.
-
-![Desktop version 3](history/images/desktop3.jpg)
-
-**4. Letters fill the view.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/267dbfd)
-The cloud stretched to fit whatever you could see. That gave away the trick: the same letters slid in and out with the zoom.
-
-![Desktop version 4](history/images/desktop4.jpg)
-
-**5. Every letter has its own place.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/d34b0f2)
-Zooming now moves only the camera. Letters you leave behind fade, and new ones appear. The camera moved up to look into the bloom.
-
-![Desktop version 5](history/images/desktop5.jpg)
-
-**6. Black water.** [code](https://github.com/ThribhuwanR/ascii-flower/tree/994adc3)
-The floor became wet black glass. It sways, blurs with height, reflects the drifting letters, and ripples when a petal lands or you click. This is the current version.
-
-![Desktop version 6](history/images/desktop6.jpg)
-
-# More
-
-[ascii-watch](https://github.com/ThribhuwanR/ascii-watch) takes the same idea further: a running mechanical watch.
+- [ascii-bloom](https://github.com/ThribhuwanR/ascii-bloom): a different flower, made of loose letters with nothing solid underneath, for your PC
+- [ascii-watch](https://github.com/ThribhuwanR/ascii-watch): a running mechanical watch made of letters
 
 ## Credit
 
-The rose was inspired by [a reel by hamzaxjourney](https://www.instagram.com/reel/DhYMIaRut4v/). The code here is written from scratch, with help from Claude.
-
-The letter bloom was inspired by [this reel](https://www.instagram.com/reel/DhaYlERuhDR/) and by [formflux.dev](https://www.instagram.com/reel/DhYUXqHI1-b/). The letters are drawn from JetBrains Mono and Noto Sans, both under the Open Font License; the licences are in `desktop/fonts`.
+Inspired by [a reel by hamzaxjourney](https://www.instagram.com/reel/DhYMIaRut4v/). The code here is written from scratch, with help from Claude.
