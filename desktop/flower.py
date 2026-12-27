@@ -176,7 +176,7 @@ float openness(){
 }
 mat3 turned(int who){ return mat3(body(1,who).xyz, body(2,who).xyz, body(3,who).xyz); }
 float mirrored(float high){            // how much of something this far above the floor shows in it
-  return mix(.42*pow(1.-clamp(high/1.6,0.,1.),1.2), mix(.38,.13,smoothstep(0.,2.0,high)), uFull); }
+  return mix(.62*pow(1.-clamp(high/1.6,0.,1.),1.2), mix(.92,.52,smoothstep(0.,2.0,high)), uFull); }
 vec3 sway(vec3 p){ float up = smoothstep(FLOOR, .6, p.y); up *= up;
   return p + vec3(.028*sin(uClock*.7), 0., .020*sin(uClock*.53+1.))*up + vec3(0., uGust*.05*up, 0.); }
 """ % (FLOOR, EM)
@@ -268,7 +268,7 @@ void main(){
 
   // stand the letter on its surface, but never let it get too thin to read
   vec3 m = vec3(1, uMirror > .5 ? -1. : 1., 1);
-  p *= m; if (uMirror > .5) { p.y += 2.*FLOOR; p.x += .010*sin(p.y*15.+uClock*2.)*(.3+clamp((FLOOR-p.y)/1.6,0.,1.)); }
+  p *= m; if (uMirror > .5) { p.y += 2.*FLOOR; }
   vec3 v = (uView*vec4(p,1)).xyz;
   float side = uMirror > .5 ? -1. : 1.;
   vec2 x = fit(onscreen(f.along*m, v)), y = fit(onscreen(f.up*m, v));
@@ -300,6 +300,40 @@ VS_FULL = "#version 330 core\nout vec2 uv; void main(){ uv = vec2(gl_VertexID&1,
 FS_BLUR = """#version 330 core
 uniform sampler2D uA; uniform vec2 uD; in vec2 uv; out vec4 o;
 void main(){ vec3 c = vec3(0); float s = 0.; for (int i = -6; i <= 6; i++) { float w = exp(-float(i*i)/12.); c += texture(uA,uv+uD*float(i)).rgb*w; s += w; } o = vec4(c/s,1); }"""
+# The floor: still black water. Everything upside down was drawn on its own; here it is seen in the surface,
+# so ripples bend it, more the higher up the thing it shows, and it goes soft with height like polished stone.
+FS_FLOOR = """#version 330 core
+uniform sampler2D uA, uB; uniform mat4 uBack, uVP, uRings, uRings2; uniform vec3 uEye; uniform float uClock, uGust, uFloor, uGlow;
+in vec2 uv; out vec4 o;
+vec2 wave(vec2 a, float f, float w, float s, vec2 p){ a = normalize(a); return a*cos(dot(a,p)*f+uClock*w)*s; }
+vec2 slope(vec2 p, out float ring){
+  vec2 g = wave(vec2(1,.35),4.1,.7,.0050,p)+wave(vec2(-.4,1),6.3,-.9,.0045,p)+wave(vec2(.8,-1),10.7,1.3,.0030,p)+wave(vec2(-1,-.2),17.,1.9,.0018,p);
+  float d = length(p)+1e-3; g += uGust*(p/d*cos(d*15.-uClock*11.)*.030*exp(-d*.5) + wave(vec2(1,.8),23.,5.,.010,p));
+  ring = 0.;
+  for (int i = 0; i < 8; i++) { vec4 q = i < 4 ? uRings[i] : uRings2[i-4]; if (q.w <= 0. || q.z > 5.) continue;
+    vec2 e = p-q.xy; float l = length(e)+1e-3, x = l-.80*q.z, k = .13+.05*q.z;
+    float a = q.w*exp(-q.z*.75)/(1.+.5*l)*exp(-x*x/(k*k))*smoothstep(0.,.15,q.z);
+    g += e/l*a*cos(x*24.)*.12; ring += a*max(0.,cos(x*24.)); }
+  return g;
+}
+void main(){
+  vec4 h = uBack*vec4(uv*2.-1.,1,1); vec3 d = normalize(h.xyz/h.w-uEye);
+  if (d.y > -.004) discard;
+  vec3 F = uEye+d*(uFloor-uEye.y)/d.y; float ring; vec2 g = slope(F.xz, ring);
+  g /= 1.+.10*dot(F.xz,F.xz);
+  // how high up the plant this bit of floor is showing
+  float away = length(F.xz), up = away*(-d.y)/max(length(d.xz),.05), L = clamp(away, .04, 3.);
+  vec3 r = reflect(d, normalize(vec3(-g.x,1,-g.y))); r.y = -r.y;
+  vec4 c = uVP*vec4(F+r*L,1); vec2 at = c.xy/c.w*.5+.5, still = (uVP*vec4(F+d*L,1)).xy/c.w*.5+.5; at = uv+(at-still);
+  vec3 sharp = texture(uA,at).rgb, soft = texture(uB,at).rgb;
+  float blur = smoothstep(.15,1.9,up)*.42;
+  vec3 col = sharp*(1.-blur)+soft*blur*1.25;
+  col += soft*(.34+2.2*ring) + vec3(1.,.30,.46)*ring*.20*exp(-dot(F.xz,F.xz)*.10);                                        // a sheen of the flower's own light, which the rings catch
+  float graze = pow(1.-abs(d.y),3.); col *= mix(.62,1.12,graze);
+  col = mix(vec3(dot(col,vec3(.3,.5,.2))), col, 1.18)*vec3(1.,.93,1.03);     // deeper than the real thing, a touch cooler
+  o = vec4(max(col,0.)*uGlow,1);
+  vec4 q = uVP*vec4(F,1); gl_FragDepth = clamp(q.z/q.w*.5+.5,0.,1.);
+}"""
 FS_OUT = """#version 330 core
 uniform sampler2D uA, uB, uC; in vec2 uv; out vec4 o;
 void main(){ vec3 c = texture(uA,uv).rgb + texture(uB,uv).rgb*.17 + texture(uC,uv).rgb*.13;
@@ -366,7 +400,7 @@ class Petals:
         self.off, self.open = np.zeros(n, bool), np.ones(n)
         self.x, self.v, self.w = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros((n, 3))
         self.R, self.flat, self.body = np.tile(np.eye(3), (n, 1, 1)), np.zeros((n, 3)), np.zeros((n, 49, 3))
-        self.tug, self.tv = np.zeros((n, 3)), np.zeros((n, 3))
+        self.tug, self.tv, self.down = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros(n, bool)
 
     def let_go(self, i, o, v, w):
         h = surface(np.array([i]), np.array([o]), *HOME)[0]
@@ -409,7 +443,7 @@ class Petals:
         self.v *= np.minimum(1, 7 / (speed + 1e-9))
         self.x += self.v * dt
         low = np.einsum("nj,nmj->nm", self.R[:, 1], self.body).min(1) + self.x[:, 1]
-        down = (low < FLOOR + .02) & self.off
+        down = self.down = (low < FLOOR + .02) & self.off
         self.x[down, 1] += FLOOR + .02 - low[down]
         rub = np.exp(-4.5 * dt)
         self.v[down] *= np.stack([np.full(down.sum(), rub), self.v[down, 1] > 0, np.full(down.sum(), rub)], 1)
@@ -517,7 +551,7 @@ layout(location=0) in vec4 a; layout(location=1) in vec4 b; layout(location=2) i
 out vec2 vUv; out vec4 vCol;
 void main(){
   vec3 p = a.xyz, lit = c.rgb; float side = 1.;
-  if (uMirror > .5) { lit *= mirrored(p.y-FLOOR); p.y = 2.*FLOOR-p.y; side = -1.; }
+  if (uMirror > .5) { lit *= mix(2.6,1.7,smoothstep(0.,3.,p.y-FLOOR)); p.y = 2.*FLOOR-p.y; side = -1.; }
   vec2 q = vec2(gl_VertexID&1, gl_VertexID>>1), e = vec2((q.x*2.-1.)*min(b.y*.5+.12,1.7), mix(-.74,.70,q.y));
   float cs = cos(b.z), sn = sin(b.z), f = cos(b.w); f = abs(f) < .25 ? .25 : f;
   vec2 x = vec2(cs,sn*side)*f, y = vec2(-sn,cs*side);
@@ -533,8 +567,8 @@ void main(){
 
 SHOTS = np.array([  # time, yaw, pitch, distance, look-at height
     [0.0, -.70, .36, 4.6, -.95], [2.8, -.42, .36, 5.4, -.55], [5.0, -.15, .36, 5.7, -.36], [7.4, .10, .36, 4.7, -.02],
-    [9.7, .45, .60, 3.1, .20], [11.3, .72, .60, 4.2, .05], [13.8, 1.00, .42, 6.3, -.50], [15.4, 1.14, .38, 6.6, -.62],
-    [17.4, 1.42, .35, 6.6, -.66], [20.6, 1.85, .35, 7.0, -.70]])
+    [9.7, .45, .60, 3.1, .20], [11.3, .72, .60, 4.2, .05], [13.8, 1.00, .40, 6.7, -.62], [15.4, 1.14, .35, 7.1, -.82],
+    [17.4, 1.42, .31, 7.5, -.96], [20.6, 1.85, .30, 7.9, -1.02]])
 END = SHOTS[-1, 0]
 _M = np.gradient(SHOTS[:, 1:], SHOTS[:, 0], axis=0); _M[0] = _M[-1] = 0
 FOV = np.tan(np.radians(17.5))
@@ -582,6 +616,7 @@ class Flower:
     def restart(self):
         self.t, self.cam, self.spin = 0.0, 0.0, 0.0
         self.petals, self.motes, self.hand, self.down = Petals(), Motes(), None, None
+        self.rings, self.touching, self.wet = [], np.ones(PETALS, bool), np.full(PETALS, -9.0)          # ripples: x, z, when, how strong
         self.blew, self.flipped, self.regrow, self.bare = -99.0, -99.0, False, 0.0
         away = [i for i in range(PETALS - 1, 0, -1) if np.cos(PHI[i] - .37) < .55]
         self.falls = [(11.5 + .3 * k, i) for k, i in enumerate(away[:2 * FALL:2])]
@@ -619,6 +654,7 @@ class Flower:
         self.shadow_fb = glGenFramebuffers(1); glBindFramebuffer(GL_FRAMEBUFFER, self.shadow_fb)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, self.shadow, 0); glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE)
         self.Pmote = Program(VS_MOTE, FS)
+        self.Pfloor = Program(VS_FULL, FS_FLOOR)
         self.P, self.Psheet, self.Pblur, self.Pout = Program(VS, FS), Program(VS_SHEET, FS_SHEET), Program(VS_FULL, FS_BLUR), Program(VS_FULL, FS_OUT)
         self.size, self.targets = None, []
 
@@ -634,7 +670,7 @@ class Flower:
             glDeleteFramebuffers(1, [f]); glDeleteTextures(1, [t])
             if r: glDeleteRenderbuffers(1, [r])
         self.targets = []
-        for k in (1, 4, 4, 12, 12):
+        for k in (1, 4, 4, 12, 12, 1, 4, 4):          # the picture and its glow, then the reflection and its blur
             a, b = max(1, w // k), max(1, h // k)
             f, t, r = glGenFramebuffers(1), self.tex(a, b, GL_RGBA16F, GL_RGBA, GL_FLOAT, GL_LINEAR, None), None
             glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0)
@@ -653,7 +689,10 @@ class Flower:
         if self.t > 8 and self.clock - self.blew > 2.6 and not self.regrow: self.blew = self.clock
 
     def ripple(self):
-        if self.t > 8 and self.clock - self.flipped > 2.2: self.flipped = self.clock
+        if self.t > 8 and self.clock - self.flipped > 2.2: self.flipped = self.clock; self.ring(0, 0, 1.0)
+
+    def ring(self, x, z, k):
+        self.rings = [q for q in self.rings if self.clock - q[2] < 5][-7:] + [(float(x), float(z), self.clock, float(k))]
 
     def gust(self):
         s = self.clock - self.blew
@@ -670,7 +709,12 @@ class Flower:
                 out = unit(surface(np.array([i]), np.ones(1), *HOME)[0, 0] * [1, 0, 1])
                 self.petals.let_go(i, 1.0, out * .22 + [0, .25, 0], np.cross([0, 1, 0], out) * 1.1 + rng.normal(size=3) * .5)
         while self.script and self.t >= self.script[0][0]: self.script.pop(0)[1]()
-        for _ in range(2): self.petals.step(dt / 2, self.gust(), self.clock, self.hand)
+        P = self.petals; fall = -P.v[:, 1].copy()
+        for _ in range(2): P.step(dt / 2, self.gust(), self.clock, self.hand)
+        for i in np.flatnonzero(P.down & ~self.touching):               # a petal touching down sends a ring out
+            if fall[i] > .12 and self.clock - self.wet[i] > 1.5:
+                self.wet[i] = self.clock; self.ring(P.x[i, 0], P.x[i, 2], np.clip(fall[i] * 1.1, .4, 1.0))
+        self.touching = P.down.copy()
         self.motes.step(dt, self.gust(), self.clock, 99 if self.regrow else self.t, self.seen())
         h = self.hand
         if h and not self.petals.off[h["i"]] and np.linalg.norm(h["pull"]) > .34:
@@ -722,33 +766,42 @@ class Flower:
         self.Psheet.use(**both, uView=np.eye(4), uProj=LAMP, uMirror=0.0)
         glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None)
 
-        glBindFramebuffer(GL_FRAMEBUFFER, self.targets[0][0]); glViewport(0, 0, w, h); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-        glColorMask(False, False, False, False)
-        for m in (0.0, 1.0):
-            self.Psheet.use(uView=view, uProj=proj, uMirror=m); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None)
-        glColorMask(True, True, True, True)
-
-        self.bind(3, self.shadow)
-        glDepthMask(False); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        glBindVertexArray(self.vao)
-        self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj)
-        for m in (1.0, 0.0):
-            self.P.use(uMirror=m); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
-        dust = self.motes.data()
-        if len(dust):
-            glBindVertexArray(self.air); glBindBuffer(GL_ARRAY_BUFFER, self.air_data); glBufferSubData(GL_ARRAY_BUFFER, 0, dust.nbytes, dust)
-            self.Pmote.use(uTiles=2, uFull=self.full, uView=view, uProj=proj)
-            for m in (1.0, 0.0):
-                self.Pmote.use(uMirror=m); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, len(dust))
-        glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST)
-
-        glBindVertexArray(self.bare_vao)                                # a little glow
         def full(to, prog, src, **u):
             f, _, _, a, b = to or (0, 0, 0, w, h)
-            glBindFramebuffer(GL_FRAMEBUFFER, f); glViewport(0, 0, a, b)
+            glBindVertexArray(self.bare_vao); glBindFramebuffer(GL_FRAMEBUFFER, f); glViewport(0, 0, a, b)
             for i, s in enumerate(src): self.bind(4 + i, s)
             prog.use(uA=4, **u); glDrawArrays(GL_TRIANGLES, 0, 3)
+        dust = self.motes.data()
+        if len(dust):
+            glBindBuffer(GL_ARRAY_BUFFER, self.air_data); glBufferSubData(GL_ARRAY_BUFFER, 0, dust.nbytes, dust)
         T = self.targets
+        for m, to in ((1.0, T[5]), (0.0, T[0])):                        # what the floor shows, then the real thing
+            self.bind(3, 0)
+            glBindFramebuffer(GL_FRAMEBUFFER, to[0]); glViewport(0, 0, w, h); glDepthMask(True); glDisable(GL_BLEND)
+            glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+            glColorMask(False, False, False, False); glBindVertexArray(self.sheet)
+            self.Psheet.use(uView=view, uProj=proj, uMirror=m); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None)
+            glColorMask(True, True, True, True); glDepthMask(False)
+            if m == 0:
+                rings = np.zeros((8, 4))
+                for i, (x, z, t0, k) in enumerate(self.rings[-8:]): rings[i] = x, z, self.clock - t0, k
+                vp = proj @ view
+                full(T[0], self.Pfloor, [T[5][1], T[7][1]], uB=5, uBack=np.linalg.inv(vp), uVP=vp, uRings=rings[:4].T, uRings2=rings[4:].T,
+                     uEye=eye, uClock=self.clock, uGust=self.gust(), uFloor=FLOOR, uGlow=1.0)
+            self.bind(3, self.shadow)
+            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glBindVertexArray(self.vao)
+            self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj, uMirror=m)
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
+            if len(dust):
+                glBindVertexArray(self.air); self.Pmote.use(uTiles=2, uFull=self.full, uView=view, uProj=proj, uMirror=m)
+                glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, len(dust))
+            if m == 1:
+                glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST)
+                full(T[6], self.Pblur, [T[5][1]], uD=(1 / T[6][3], 0)); full(T[7], self.Pblur, [T[6][1]], uD=(0, 1 / T[7][4]))
+                glEnable(GL_DEPTH_TEST)
+        glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST)
+                                                                        # a little glow
         for src, x, y in ((T[0], T[1], T[2]), (T[2], T[3], T[4])):
             full(x, self.Pblur, [src[1]], uD=(1 / x[3], 0)); full(y, self.Pblur, [x[1]], uD=(0, 1 / x[4]))
         full(None, self.Pout, [T[0][1], T[2][1], T[4][1]], uB=5, uC=6)
@@ -779,7 +832,10 @@ class Flower:
             self.down, self.moved = (x, y), 0.0
             self.hand = self.pick(x, y) if self.t > 8 and not self.regrow else None
         elif self.down:
-            if self.moved < 6: self.ripple()
+            if self.moved < 6:
+                o, d = self.eye, self.ray(x, y); hit = o + d * (FLOOR - o[1]) / d[1] if d[1] < -.01 else None
+                if self.hand is None and hit is not None and np.hypot(hit[0], hit[2]) < 6: self.ring(hit[0], hit[2], 1.0)
+                else: self.ripple()
             self.down = self.hand = None
 
     def on_cursor_pos(self, win, x, y):
