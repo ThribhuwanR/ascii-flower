@@ -3,7 +3,8 @@
     drag a petal    pull it off, throw it          space   blow from underneath
     drag anywhere   turn                           click   letters flip over
     scroll          zoom                           R       grow again
-    F               full screen                    Esc     quit
+    F               full screen                    M       full or faded reflection
+    Esc             quit
 """
 import ctypes, json, sys, time
 from pathlib import Path
@@ -144,7 +145,7 @@ COMMON = """#version 330 core
 uniform sampler2D uParts, uBody;
 uniform mat4 uView, uProj;
 uniform vec3 uEye, uKey;
-uniform float uT, uClock, uGust, uBlow, uFlip, uMirror, uRegrow, uStill;
+uniform float uT, uClock, uGust, uFlip, uMirror, uRegrow, uFull;
 const float PI = 3.14159265, FLOOR = %.4f, EM = %.4f;
 vec4 A, B, C, D, E;  float gO;            // the part being drawn, and how far open it is
 float ease(float a, float b, float x){ return smoothstep(a, b, x); }
@@ -174,6 +175,8 @@ float openness(){
   return o*(1.-uGust*.30*(1.-D.y)*(1.+.3*sin(uClock*13.+D.w*2.)));
 }
 mat3 turned(int who){ return mat3(body(1,who).xyz, body(2,who).xyz, body(3,who).xyz); }
+float mirrored(float high){            // how much of something this far above the floor shows in it
+  return mix(.42*pow(1.-clamp(high/1.6,0.,1.),1.2), mix(.46,.24,smoothstep(0.,2.4,high)), uFull); }
 vec3 sway(vec3 p){ float up = smoothstep(FLOOR, .6, p.y); up *= up;
   return p + vec3(.028*sin(uClock*.7), 0., .020*sin(uClock*.53+1.))*up + vec3(0., uGust*.05*up, 0.); }
 """ % (FLOOR, EM)
@@ -218,7 +221,7 @@ vec2 fit(vec2 v){ float l = length(v)+1e-5; return v*clamp(l,.62,1.04)/l; }
 void main(){
   int who = int(a.x+.5); load(who);
   vec4 X = body(0,who); bool petal = D.x < .5, stalk = D.x > 1.5, off = petal && X.w > .5;
-  float row = a.w, land, kept = 1., tumble = 0.; Frame f, g; vec3 src;
+  float row = a.w, land; Frame f, g; vec3 src;
   float o = openness();
   if (stalk) {
     gO = 1.; float y = FLOOR*(1.-row);
@@ -244,16 +247,6 @@ void main(){
   vec3 p = mix(src, f.p, vec3(k, pow(k,.8), k));
   if (k < 1.) { float s = hump*(.5+1.1*luck.z), c = cos(s), n = sin(s); p.xz = mat2(c,n,-n,c)*p.xz*(1.+.45*hump*(luck.y-.2)); }
   if (back) { float early = 1.-ease(0.,.10,land); if (early > flat_) { f.along = g.along; f.up = g.up; f.n = g.n; flat_ = early; } }
-
-  // The blow: some letters tear off fallen petals and ride the air. They are back once it has passed.
-  if (off && !back && luck.w < .14) {
-    float q = clamp((uBlow-.35-1.4*b.w)/2.6, 0., 1.);
-    if (q > 0. && uBlow < 5.6) {
-      float an = luck.x*2.*PI+5.5*q, rr = .35+1.0*luck.y+.5*q*q;
-      p = mix(p, vec3(cos(an)*rr, FLOOR+.1+3.*pow(q,1.2), sin(an)*rr), ease(0.,.35,q));
-      kept = 1.-ease(.72,1.,q); tumble = q*(6.+10.*luck.z);
-    } else kept = uBlow < 6.4 ? ease(5.6,6.4,uBlow) : 1.;
-  }
 
   // colour and light
   vec3 col;
@@ -283,8 +276,8 @@ void main(){
   y = mix(vec2(-x.y,x.x)*side*.8, y, clamp((abs(cr)-.2)/.3,0.,1.));
   x = mix(vec2(1,0), x, flat_); y = mix(vec2(0,side), y, flat_);
 
-  float reach = (uClock-uFlip)/.8-row-b.w*.7, flip = petal ? 2.*PI*ease(0.,.8,reach) : 0., lean = b.z+.3*sin(flip)+tumble*.4;
-  flip += tumble + (1.-land)*(luck.z-.5)*9.; lean += (1.-land)*(luck.x-.5)*9.;
+  float reach = (uClock-uFlip)/.8-row-b.w*.7, flip = petal ? 2.*PI*ease(0.,.8,reach) : 0., lean = b.z+.3*sin(flip);
+  flip += (1.-land)*(luck.z-.5)*9.; lean += (1.-land)*(luck.x-.5)*9.;
   lit *= 1.+.9*clamp(sin(flip),0.,1.);
   float cs = cos(lean), sn = sin(lean), face = cos(flip); if (abs(face) < .12) face = .12;
   vec2 x2 = (x*cs+y*sn)*face, y2 = y*cs-x*sn;
@@ -292,11 +285,11 @@ void main(){
   vec2 q2 = vec2(gl_VertexID&1, gl_VertexID>>1);
   float hw = min(b.y*.5+.12, 1.70); vec2 e = vec2((q2.x*2.-1.)*hw, mix(-.74,.70,q2.y));
   v += normalize(-v)*.032 + vec3(x2*e.x+y2*e.y, 0)*EM;
-  if (uMirror > .5) lit *= .42*pow(1.-clamp((FLOOR-p.y)/1.6,0.,1.),1.2)*ease(.0,.3,land);
+  if (uMirror > .5) lit *= mirrored(FLOOR-p.y)*ease(.0,.3,land);
   int tile = int(b.x+.5); vec2 o2 = vec2(float(tile%%9)*224., float(tile/9)*96.);
   vUv = (o2+vec2(112.+64.*e.x, 46.-64.*e.y))/2048.;
-  vCol = vec4(lit*1.5*kept, 1.);
-  gl_Position = max(lit.r,max(lit.g,lit.b))*kept < .008 ? vec4(2,2,2,1) : uProj*vec4(v,1);
+  vCol = vec4(lit*1.5, 1.);
+  gl_Position = max(lit.r,max(lit.g,lit.b)) < .008 ? vec4(2,2,2,1) : uProj*vec4(v,1);
 }""".replace("%%", "%")
 FS = """#version 330 core
 uniform sampler2D uTiles; in vec2 vUv; in vec4 vCol; out vec4 o;
@@ -341,21 +334,22 @@ def col(name, n=PETALS):
     return np.array([PARTS[i][name] for i in range(n)], float)
 
 
-PHI, LEN, WID, R0, HEART, RUF, PHASE = (col(k) for k in ("phi", "L", "W", "r0", "heart", "ruffle", "phase"))
-BUD, OPEN, BASE = col("bud"), col("open"), col("base")
+PHI, LEN, WID, R0, _, RUF, PHASE = (col(k, len(PARTS) - 1) for k in ("phi", "L", "W", "r0", "heart", "ruffle", "phase"))
+BUD, OPEN, BASE, HEART = col("bud", len(PARTS) - 1), col("open", len(PARTS) - 1), col("base", len(PARTS) - 1), col("heart")
 
 
 def surface(who, o, u, row):
     """The shader's petal, for picking and for touching the floor. who, o: (n,)   u, row: (m,)   ->  (n, m, 3)"""
     a, b, c, cup = np.moveaxis(BUD[who] + (OPEN[who] - BUD[who]) * o[:, None], -1, 0)[..., None]
     g = lambda x: x[who][:, None]
-    v = (row * (1 - .30 * np.abs(u) ** 2.5))[None]
+    kind = PARTS[who[0]]["kind"]
+    v = (row * (1 - .30 * np.abs(u) ** 2.5 if kind == PETAL else 1 + 0 * u))[None]
     r, y, dv = g(R0) + 0 * v, 0 * v, v / 7
     for i in range(7):
         q = (i + .5) * dv; th = a + b * q + c * q ** 3
         r, y = r + np.sin(th) * dv * g(LEN), y + np.cos(th) * dv * g(LEN)
     th = a + b * v + c * v ** 3
-    k = u * g(WID) * profile(PETAL, v) / cup
+    k = u * g(WID) * profile(kind, v) / cup
     d = cup * (1 - np.cos(k)) + g(RUF) * v * v * (np.sin(u * 5 + g(PHASE)) + .5 * np.sin(u * 9 + g(PHASE) * 2.3 + v * 4))
     r, y, lat = r - np.cos(th) * d, y + np.sin(th) * d, cup * np.sin(k)
     cs, sn = np.cos(g(PHI)), np.sin(g(PHI))
@@ -441,12 +435,89 @@ class Petals:
         return t
 
 
+# ------------------------------------------------------------ small letters in the air
+
+class Motes:
+    """Tiny letters that peel off the leaves. Wind takes many at once; a few are always drifting."""
+    N, SIZE = 1000, (.17, .34)               # how many at most, and how small (1 is a full letter)
+    CALM, WINDY = 13, 170                    # letters shed per second
+
+    def __init__(self):
+        n = self.N
+        self.x, self.v = np.zeros((n, 3)), np.zeros((n, 3))
+        self.age, self.life = np.full(n, 1e3), np.ones(n)
+        self.size, self.spin, self.turn = rng.uniform(*self.SIZE, n), rng.normal(0, 1.1, n), rng.random((n, 2)) * 6.3
+        self.tint, self.owed, self.next = rng.random(n), 0.0, 0
+        flat = [(t, a) for p in PHRASES for t, a in p if t >= 0]
+        self.tile = np.array([flat[i] for i in rng.integers(len(flat), size=n)], np.float32)
+        # where they can come from: points on the leaves, with the side that faces up
+        self.spots = []
+        for k in range(PETALS, PETALS + 8):
+            u, w = rng.uniform(-.95, .95, 300), rng.uniform(.2, 1, 300)
+            at = lambda du, dw: surface(np.array([k]), np.ones(1), u + du, w + dw)[0]
+            q = at(0, 0); up = unit(np.cross(at(.01, 0) - q, at(0, .01) - q))
+            self.spots.append((q, up))
+
+    def step(self, dt, gust, clock, t):
+        self.age += dt
+        x, y, z = self.x.T
+        d = np.hypot(x, z) + 1e-4
+        # still air is never quite still
+        air = .075 * np.stack([np.sin(1.7 * y + .31 * clock + self.tint * 9), .8 * np.sin(1.3 * x + .23 * clock + self.tint * 7) - .55, np.sin(1.5 * x - .27 * clock + self.tint * 5)], 1)
+        if gust > 0:
+            light = (self.tint * 7.3) % 1            # some catch the wind, some barely
+            up = (.25 + 1.9 * light ** 1.5) * np.exp(-d * d / 5) * (1 - smooth(-.9 + 2.2 * light, .3 + 1.8 * light, y))
+            round_, out = 1.5 / (1 + d), .55 * (1 - smooth(1.4, 2.6, d))
+            air += gust * np.stack([x / d * out - z / d * round_, up, z / d * out + x / d * round_], 1)
+        air[:, 1] += .10 * (1 - smooth(FLOOR + .05, FLOOR + .5, y)) - .22 * smooth(.6, 1.6, y)
+        air += self.x * [1, 0, 1] / d[:, None] * (.05 * (1 - smooth(1.2, 2.6, d)) - .4 * smooth(2.6, 3.4, d))[:, None]
+        self.v += (air - self.v) * (1 - np.exp(-dt * (1.1 + 1.6 * gust)))
+        self.x += self.v * dt
+        self.x[:, 1] = np.maximum(self.x[:, 1], FLOOR + .02)
+        self.turn += dt * np.stack([self.spin, self.spin * 1.7 + 1.2 * gust], 1) * (.35 + 1.6 * np.linalg.norm(self.v, axis=1))[:, None]
+        if t > 4.8: self.owed += dt * lerp(self.CALM, self.WINDY, gust)
+        k = int(self.owed); self.owed -= k
+        for _ in range(k):
+            i, self.next = self.next, (self.next + 1) % self.N
+            leaf = rng.choice(8, p=[.27, .27, .27, .038, .038, .038, .038, .038])
+            q, up = self.spots[leaf]; j = rng.integers(300)
+            h = smooth(FLOOR, .6, q[j, 1]) ** 2
+            self.x[i] = q[j] + up[j] * .01 + [.028 * np.sin(clock * .7) * h, gust * .05 * h, .020 * np.sin(clock * .53 + 1) * h]
+            self.v[i] = up[j] * rng.uniform(.03, .10)
+            self.age[i], self.life[i] = 0, rng.uniform(14, 30)
+
+    def data(self):
+        a = self.age
+        live = a < self.life
+        size = self.size * smooth(0, .5, a) * (1 - smooth(self.life - 3, self.life, a))
+        c = lerp(np.array([.42, .92, .66]), lerp(np.array([1., .50, .62]), np.array([1., .84, .82]), self.tint[:, None]), smooth(.6, 3.2, a)[:, None])
+        c = c * (.62 + .30 * np.sin(self.turn[:, 1:]) ** 2)
+        return np.hstack([self.x, size[:, None], self.tile, self.turn, c, 0 * size[:, None]])[live].astype(np.float32)
+
+
+VS_MOTE = COMMON + """
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; layout(location=2) in vec4 c;
+out vec2 vUv; out vec4 vCol;
+void main(){
+  vec3 p = a.xyz, lit = c.rgb; float side = 1.;
+  if (uMirror > .5) { lit *= mirrored(p.y-FLOOR); p.y = 2.*FLOOR-p.y; side = -1.; }
+  vec2 q = vec2(gl_VertexID&1, gl_VertexID>>1), e = vec2((q.x*2.-1.)*min(b.y*.5+.12,1.7), mix(-.74,.70,q.y));
+  float cs = cos(b.z), sn = sin(b.z), f = cos(b.w); f = abs(f) < .25 ? .25 : f;
+  vec2 x = vec2(cs,sn*side)*f, y = vec2(-sn,cs*side);
+  vec3 v = (uView*vec4(p,1)).xyz + vec3(x*e.x+y*e.y,0)*EM*a.w;
+  int tile = int(b.x+.5);
+  vUv = (vec2(float(tile%9)*224., float(tile/9)*96.)+vec2(112.+64.*e.x, 46.-64.*e.y))/2048.;
+  vCol = vec4(lit*1.55, 1.);
+  gl_Position = max(lit.r,lit.g) < .01 ? vec4(2,2,2,1) : uProj*vec4(v,1);
+}"""
+
+
 # ------------------------------------------------------------ camera
 
 SHOTS = np.array([  # time, yaw, pitch, distance, look-at height
     [0.0, -.70, .14, 4.6, -1.05], [2.8, -.42, .15, 5.4, -.62], [5.0, -.15, .15, 5.7, -.42], [7.4, .10, .14, 4.7, -.05],
-    [9.7, .45, .55, 3.1, .20], [11.3, .72, .55, 4.2, .05], [13.8, 1.00, .22, 5.6, -.28], [15.4, 1.14, .20, 5.6, -.30],
-    [17.4, 1.42, .10, 5.4, -.25], [20.6, 1.85, .16, 5.6, -.30]])
+    [9.7, .45, .55, 3.1, .20], [11.3, .72, .55, 4.2, .05], [13.8, 1.00, .20, 6.3, -.60], [15.4, 1.14, .17, 6.6, -.75],
+    [17.4, 1.42, .11, 6.6, -.80], [20.6, 1.85, .13, 7.4, -1.12]])
 END = SHOTS[-1, 0]
 _M = np.gradient(SHOTS[:, 1:], SHOTS[:, 0], axis=0); _M[0] = _M[-1] = 0
 FOV = np.tan(np.radians(17.5))
@@ -487,11 +558,11 @@ class Flower:
         for name in ("cursor_pos", "mouse_button", "scroll", "key"):
             getattr(glfw, f"set_{name}_callback")(self.win, getattr(self, "on_" + name))
         self.yaw = self.pitch = 0.0; self.zoom = 1.0; self.want = [0.0, 0.0, 1.0]
-        self.clock = 0.0; self.restart()
+        self.clock, self.full = 0.0, 1.0; self.restart()
 
     def restart(self):
         self.t, self.cam, self.spin = 0.0, 0.0, 0.0
-        self.petals, self.hand, self.down = Petals(), None, None
+        self.petals, self.motes, self.hand, self.down = Petals(), Motes(), None, None
         self.blew, self.flipped, self.regrow, self.bare = -99.0, -99.0, False, 0.0
         away = [i for i in range(PETALS - 1, 0, -1) if np.cos(PHI[i] - .37) < .55]
         self.falls = [(11.5 + .3 * k, i) for k, i in enumerate(away[:2 * FALL:2])]
@@ -505,6 +576,10 @@ class Flower:
         self.letters = weave(); self.count = len(self.letters)
         self.vao = glGenVertexArrays(1); glBindVertexArray(self.vao)
         glBindBuffer(GL_ARRAY_BUFFER, glGenBuffers(1)); glBufferData(GL_ARRAY_BUFFER, self.letters.nbytes, self.letters, GL_STATIC_DRAW)
+        for i in range(3):
+            glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, False, 48, ctypes.c_void_p(16 * i)); glVertexAttribDivisor(i, 1)
+        self.air = glGenVertexArrays(1); glBindVertexArray(self.air)
+        self.air_data = glGenBuffers(1); glBindBuffer(GL_ARRAY_BUFFER, self.air_data); glBufferData(GL_ARRAY_BUFFER, Motes.N * 48, None, GL_DYNAMIC_DRAW)
         for i in range(3):
             glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, False, 48, ctypes.c_void_p(16 * i)); glVertexAttribDivisor(i, 1)
         v, tri = grid(); self.tris = tri.size
@@ -524,6 +599,7 @@ class Flower:
         self.shadow = self.tex(1024, 1024, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT, GL_NEAREST, None)
         self.shadow_fb = glGenFramebuffers(1); glBindFramebuffer(GL_FRAMEBUFFER, self.shadow_fb)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, self.shadow, 0); glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE)
+        self.Pmote = Program(VS_MOTE, FS)
         self.P, self.Psheet, self.Pblur, self.Pout = Program(VS, FS), Program(VS_SHEET, FS_SHEET), Program(VS_FULL, FS_BLUR), Program(VS_FULL, FS_OUT)
         self.size, self.targets = None, []
 
@@ -576,6 +652,7 @@ class Flower:
                 self.petals.let_go(i, 1.0, out * .22 + [0, .25, 0], np.cross([0, 1, 0], out) * 1.1 + rng.normal(size=3) * .5)
         while self.script and self.t >= self.script[0][0]: self.script.pop(0)[1]()
         for _ in range(2): self.petals.step(dt / 2, self.gust(), self.clock, self.hand)
+        self.motes.step(dt, self.gust(), self.clock, 99 if self.regrow else self.t)
         h = self.hand
         if h and not self.petals.off[h["i"]] and np.linalg.norm(h["pull"]) > .34:
             i, o = h["i"], float(self.openness()[h["i"]])
@@ -607,8 +684,8 @@ class Flower:
         eye, view, proj = self.eye, self.view, self.proj = self.camera(w, h)
         self.bind(1, self.bodies); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, len(PARTS), GL_RGBA, GL_FLOAT, self.petals.texture())
         self.bind(0, self.parts); self.bind(2, self.tiles); self.bind(3, 0)
-        both = dict(uParts=0, uBody=1, uEye=eye, uKey=KEY, uT=self.t, uClock=self.clock, uGust=self.gust(), uBlow=min(self.clock - self.blew, 99),
-                    uFlip=self.flipped, uRegrow=float(self.regrow))
+        both = dict(uParts=0, uBody=1, uEye=eye, uKey=KEY, uT=self.t, uClock=self.clock, uGust=self.gust(),
+                    uFlip=self.flipped, uFull=self.full, uRegrow=float(self.regrow))
         glEnable(GL_DEPTH_TEST); glDepthMask(True); glDisable(GL_BLEND)
 
         glBindVertexArray(self.sheet)                                   # what the lamp sees
@@ -628,6 +705,12 @@ class Flower:
         self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj)
         for m in (1.0, 0.0):
             self.P.use(uMirror=m); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
+        dust = self.motes.data()
+        if len(dust):
+            glBindVertexArray(self.air); glBindBuffer(GL_ARRAY_BUFFER, self.air_data); glBufferSubData(GL_ARRAY_BUFFER, 0, dust.nbytes, dust)
+            self.Pmote.use(uTiles=2, uFull=self.full, uView=view, uProj=proj)
+            for m in (1.0, 0.0):
+                self.Pmote.use(uMirror=m); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, len(dust))
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST)
 
         glBindVertexArray(self.bare_vao)                                # a little glow
@@ -693,6 +776,7 @@ class Flower:
         if key == glfw.KEY_ESCAPE: glfw.set_window_should_close(win, True)
         elif key == glfw.KEY_SPACE: self.blow()
         elif key == glfw.KEY_R: self.restart()
+        elif key == glfw.KEY_M: self.full = 1.0 - self.full
         elif key in (glfw.KEY_F, glfw.KEY_F11):
             if self.windowed:
                 glfw.set_window_monitor(win, None, *self.windowed, 0); self.windowed = None
